@@ -8,7 +8,7 @@
 // 光有后端接口的话管理员根本找不到开关在哪。
 // v25：推荐页加「推荐人汇总」卡（第三张表 + 搜索/翻页）。旧壳点进去只有两张表，
 // 而且 app.js 里查 #referrer-table 会拿到 null。
-const CACHE_NAME = "yunara-admin-static-v25";
+const CACHE_NAME = "yunara-admin-static-v26";
 const PRIMARY_HOST = "wind-xber.upma.site";
 const FALLBACK_PAGE = "https://re2347.github.io/leagueyunara-admin/";
 const STATIC_ASSETS = [
@@ -31,7 +31,9 @@ const STATIC_ASSETS = [
 ];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS)));
+  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(
+      STATIC_ASSETS.map((asset) => new Request(new URL(asset, self.registration.scope), { cache: "reload" })),
+    )));
   self.skipWaiting();
 });
 
@@ -74,7 +76,7 @@ self.addEventListener("fetch", (event) => {
   // （实测二次打开 11 个请求全部走网络、缓存命中 0），等于缓存形同虚设。
   event.respondWith((async () => {
     const cached = await caches.match(request);
-    const refreshed = fetch(request)
+    const refreshed = fetch(request, { cache: "reload" })
       .then(async (response) => {
         if (response?.ok) {
           const cache = await caches.open(CACHE_NAME);

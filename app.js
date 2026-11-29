@@ -2326,34 +2326,44 @@ $("#referral-next-page").addEventListener("click", () => {
   loadReferralRewards();
 });
 
-// 推荐人汇总：只读聚合表，跟着发奖记录一起刷新
-$("#referrer-search").addEventListener("keydown", (event) => {
+// 推荐人汇总：只读聚合表，跟着发奖记录一起刷新。
+//
+// 一律走 bind()：静态台是"HTML / 脚本各自缓存"的，两者版本错位时
+// 这里拿到的节点可能是 null，直接 .addEventListener 会抛错并把整个模块
+// 的后续接线（含 initView）全部跳过，表现为"点菜单没反应"。
+const bind = (selector, type, handler) => {
+  const node = $(selector);
+  if (node) node.addEventListener(type, handler);
+  return node;
+};
+
+bind("#referrer-search", "keydown", (event) => {
   if (event.key !== "Enter") return;
   event.preventDefault();
   referrerState.page = 1;
   loadReferralReferrers().catch((error) => showToast(error.message, true));
 });
-$("#referrer-search").addEventListener("change", () => {
+bind("#referrer-search", "change", () => {
   referrerState.page = 1;
   loadReferralReferrers().catch((error) => showToast(error.message, true));
 });
-$("#referrer-page-size").addEventListener("change", (event) => {
+bind("#referrer-page-size", "change", (event) => {
   const size = Number(event.target.value);
   if (![20, 50, 100].includes(size)) return;
   referrerState.pageSize = size;
   referrerState.page = 1;
   loadReferralReferrers().catch((error) => showToast(error.message, true));
 });
-$("#referrer-refresh").addEventListener("click", () => {
+bind("#referrer-refresh", "click", () => {
   if (!hasAdminAccess()) return;
   loadReferralReferrers()
     .then(() => showToast("推荐人汇总已刷新"))
     .catch((error) => showToast(error.message, true));
 });
-$("#referrer-previous-page").addEventListener("click", () => {
+bind("#referrer-previous-page", "click", () => {
   if (referrerState.page > 1) { referrerState.page -= 1; loadReferralReferrers(); }
 });
-$("#referrer-next-page").addEventListener("click", () => {
+bind("#referrer-next-page", "click", () => {
   referrerState.page += 1;
   loadReferralReferrers();
 });
@@ -2504,7 +2514,38 @@ $("#logout-button").addEventListener("click", logout);
 // Keep a previously loaded copy available when the static host is rate-limited
 // or temporarily unreachable. The worker handles navigation fallback; this
 // registration is intentionally best-effort so it never blocks the console.
+// 版本握手：静态台的 HTML 走网络、脚本可能落在旧缓存里，两边对不上时
+// 菜单点了不会切页。发现不一致就清一次缓存并重载（每个 build 只做一次）。
+const APP_BUILD = "20261129-1";
+const declaredBuild = document.body?.dataset?.build || "";
+if (declaredBuild && declaredBuild !== APP_BUILD) {
+  const guard = "admin-build-reload";
+  if (sessionStorage.getItem(guard) !== declaredBuild) {
+    sessionStorage.setItem(guard, declaredBuild);
+    Promise.resolve()
+      .then(async () => {
+        const registrations = (await navigator.serviceWorker?.getRegistrations?.()) || [];
+        await Promise.all(registrations.map((item) => item.unregister()));
+        const keys = await caches.keys();
+        await Promise.all(keys.map((key) => caches.delete(key)));
+      })
+      .catch(() => {})
+      .then(() => window.location.reload());
+  }
+}
+
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch(() => {});
+  // updateViaCache: "none" —— sw.js 自己在缓存名单里，浏览器若按 HTTP 缓存
+  // 判新旧，就会一直用旧 SW、一直发旧脚本。
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadController) return;
+    if (sessionStorage.getItem("admin-sw-reload") === "1") return;
+    sessionStorage.setItem("admin-sw-reload", "1");
+    window.location.reload();
+  });
+  navigator.serviceWorker
+    .register("./sw.js", { scope: "./", updateViaCache: "none" })
+    .catch(() => {});
 }
 startStaticHostProbe();
