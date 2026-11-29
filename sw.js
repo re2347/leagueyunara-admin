@@ -4,7 +4,11 @@
 // 而 HTML 已经是新的，两者一错开就表现为"按钮没反应 + 颜色没变"。
 // v23：app.js 开始区分 ADMIN_SESSION_SUPERSEDED（被顶号要显示原因），旧壳会把被踢
 // 当成普通掉线，管理员对着一个没有说明的登录框不知道发生了什么。
-const CACHE_NAME = "yunara-admin-static-v23";
+// v24：新增「推荐码」页（菜单项 + 视图 + app.js 的读写）。旧壳里没有那一条菜单，
+// 光有后端接口的话管理员根本找不到开关在哪。
+// v25：推荐页加「推荐人汇总」卡（第三张表 + 搜索/翻页）。旧壳点进去只有两张表，
+// 而且 app.js 里查 #referrer-table 会拿到 null。
+const CACHE_NAME = "yunara-admin-static-v25";
 const PRIMARY_HOST = "wind-xber.upma.site";
 const FALLBACK_PAGE = "https://re2347.github.io/leagueyunara-admin/";
 const STATIC_ASSETS = [

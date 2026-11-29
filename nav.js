@@ -9,7 +9,7 @@
  * 客户端侧栏那套双边缘弹簧：前缘快、后缘慢且晚起步，于是药丸在移动途中被拉长、
  * 到位后弹回。用背景色切换做不到这个手感。
  */
-const VIEW_ORDER = ["overview", "licenses", "devices", "issue", "orders", "pricing", "notice", "service"];
+const VIEW_ORDER = ["overview", "licenses", "devices", "issue", "orders", "pricing", "referral", "notice", "service"];
 const VIEW_META = {
   overview: { title: "仪表盘", desc: "欢迎回来。这里是当前授权服务的概览。" },
   licenses: { title: "激活码库存", desc: "生成、查看和维护 LeagueYunara 的授权密钥。" },
@@ -17,6 +17,7 @@ const VIEW_META = {
   issue: { title: "生成激活码", desc: "新卡密只在生成结果里出现一次，离开这一屏之后无法再读回完整卡密。" },
   orders: { title: "订单与售后", desc: "买家忘密码或被锁时在此兜底；直显激活码会留下审计记录。" },
   pricing: { title: "售卖定价", desc: "改完立即生效：付款页每次刷新都重新取价。" },
+  referral: { title: "推荐码", desc: "开关、上限、发奖记录与推荐人汇总。每张卡在发卡那一刻由服务端派生一枚推荐码；买家在付款页填上并付款成功，推荐人那张卡当场加天。" },
   notice: { title: "公告", desc: "客户端标题栏的公告位，保存后所有客户端重新变为未读。" },
   service: { title: "服务与连接", desc: "两条授权线的实际结论、双库对账与连接设置。" },
 };

@@ -44,6 +44,7 @@
           <a class="menu-item" href="#/issue" data-view="issue"><span class="menu-item__icon" aria-hidden="true">＋</span><span class="menu-item__text">生成激活码</span></a>
           <a class="menu-item" href="#/orders" data-view="orders"><span class="menu-item__icon" aria-hidden="true">⇄</span><span class="menu-item__text">订单与售后</span><span class="menu-item__count" id="nav-count-orders"></span></a>
           <a class="menu-item" href="#/pricing" data-view="pricing"><span class="menu-item__icon" aria-hidden="true">¥</span><span class="menu-item__text">售卖定价</span></a>
+          <a class="menu-item" href="#/referral" data-view="referral"><span class="menu-item__icon" aria-hidden="true">⇗</span><span class="menu-item__text">推荐码</span><span class="menu-item__count" id="nav-count-referral"></span></a>
           <a class="menu-item" href="#/notice" data-view="notice"><span class="menu-item__icon" aria-hidden="true">◉</span><span class="menu-item__text">公告</span></a>
           <a class="menu-item" href="#/service" data-view="service"><span class="menu-item__icon" aria-hidden="true">⚙</span><span class="menu-item__text">服务与连接</span><span class="menu-item__count" id="nav-count-service"></span></a>
         </nav>
@@ -425,6 +426,90 @@
                   <button id="price-save" class="button button-primary" type="button" disabled>保存价格</button>
                 </div>
               </div>
+            </section>
+          </section>
+
+          <!-- ===================== 推荐码 ===================== -->
+          <section class="view" data-view="referral" hidden>
+            <section class="card" aria-labelledby="referral-settings-title">
+              <div class="card__head">
+                <div>
+                  <h2 id="referral-settings-title">推荐功能</h2>
+                  <p class="card__desc">开关与上限都在这里改，保存后立即生效。关闭时付款页的推荐码框会隐藏、新单一律拒收，但已经加到卡上的天数不会回退。</p>
+                </div>
+              </div>
+              <div class="price-form">
+                <div class="price-grid">
+                  <label class="price-cell"><span>功能开关</span><select id="referral-enabled"><option value="false">关闭</option><option value="true">开启</option></select></label>
+                  <label class="price-cell"><span>奖励天数</span><span class="price-input"><input id="referral-days" type="number" min="1" max="365" step="1" inputmode="numeric" autocomplete="off" /><i>天</i></span></label>
+                  <label class="price-cell"><span>达标套餐</span><span class="price-input"><input id="referral-plans" type="text" maxlength="40" autocomplete="off" placeholder="30" /></span><em>逗号分隔天数</em></label>
+                  <label class="price-cell"><span>每人每天</span><span class="price-input"><input id="referral-daily" type="number" min="0" max="100" step="1" inputmode="numeric" autocomplete="off" /><i>次</i></span></label>
+                  <label class="price-cell"><span>滚动上限</span><span class="price-input"><input id="referral-window" type="number" min="0" max="1000" step="1" inputmode="numeric" autocomplete="off" /><i>次</i></span><em id="referral-window-days">/ 30 天</em></label>
+                  <label class="price-cell"><span>终身上限</span><span class="price-input"><input id="referral-total" type="number" min="0" max="100000" step="1" inputmode="numeric" autocomplete="off" /><i>次</i></span></label>
+                  <label class="price-cell"><span>同 IP 每天</span><span class="price-input"><input id="referral-ip" type="number" min="0" max="1000" step="1" inputmode="numeric" autocomplete="off" /><i>次</i></span><em>挡一人多邮箱刷</em></label>
+                </div>
+                <div class="price-foot">
+                  <div class="price-notes" id="referral-notes" role="status" aria-live="polite">
+                    <span>奖励只加到推荐码对应的那张卡上，付款到账即生效。校验不通过的码在付款页就拒单，不会生成支付页。三个上限里的 <b>0 表示这一档一次都不发</b>（不是不限）。</span>
+                    <span id="referral-status" hidden></span>
+                  </div>
+                  <button id="referral-save" class="button button-primary" type="button" disabled>保存设置</button>
+                </div>
+              </div>
+            </section>
+
+            <section class="card table-card" aria-labelledby="referral-rewards-title">
+              <div class="card__head">
+                <div>
+                  <h2 id="referral-rewards-title">发奖记录</h2>
+                  <p class="card__desc">每张达标订单只产生一次奖励（order_id 唯一索引兜底）。作废只是把账本标记成"不该给"，<b>已加上的天数不会自动扣回</b>；要收回请去库存页改那张卡的到期时间。</p>
+                </div>
+              </div>
+              <div class="toolbar" aria-label="推荐记录工具栏">
+                <div class="toolbar__left">
+                  <label class="toolbar__size"><span class="sr-only">状态</span>
+                    <select id="referral-status-filter" autocomplete="off"><option value="">全部状态</option><option value="granted">已发放</option><option value="pending">待结算</option><option value="denied">已拒绝</option><option value="revoked">已作废</option></select>
+                  </label>
+                  <label class="toolbar__size"><span class="sr-only">每页条数</span>
+                    <select id="referral-page-size" autocomplete="off"><option value="20">每页 20 条</option><option value="50">每页 50 条</option><option value="100">每页 100 条</option></select>
+                  </label>
+                </div>
+                <div class="toolbar__right"><button id="referral-refresh" class="button button-quiet" type="button">刷新</button></div>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <caption class="sr-only">推荐发奖记录：可按状态筛选，并作废某次奖励。</caption>
+                  <thead><tr><th>时间</th><th>推荐人卡密</th><th>订单号</th><th>天数</th><th>加完后的到期时间</th><th>状态 / 原因</th><th class="actions-column">操作</th></tr></thead>
+                  <tbody id="referral-table"><tr><td colspan="7" class="empty-state">连接后加载推荐记录</td></tr></tbody>
+                </table>
+              </div>
+              <div class="table-footer"><span id="referral-summary">--</span><div class="pagination" aria-label="推荐记录分页"><button id="referral-previous-page" class="button button-quiet" type="button" disabled>上一页</button><span id="referral-page-label">第 1 / 1 页</span><button id="referral-next-page" class="button button-quiet" type="button" disabled>下一页</button></div></div>
+            </section>
+
+            <section class="card table-card" aria-labelledby="referrer-title">
+              <div class="card__head">
+                <div>
+                  <h2 id="referrer-title">推荐人汇总</h2>
+                  <p class="card__desc">按推荐人卡密聚合：这张卡一共拉来几单、因此给对方加了几天。<b>只读</b>——要作废某一次奖励请去上面的发奖记录。累计加天不含被作废的那几笔。</p>
+                </div>
+              </div>
+              <div class="toolbar" aria-label="推荐人汇总工具栏">
+                <div class="toolbar__left">
+                  <label class="toolbar__size"><span class="sr-only">关键词</span><input id="referrer-search" type="search" placeholder="卡密前缀 / 推荐码 / 备注" maxlength="60" autocomplete="off" /></label>
+                  <label class="toolbar__size"><span class="sr-only">每页条数</span>
+                    <select id="referrer-page-size" autocomplete="off"><option value="20">每页 20 条</option><option value="50">每页 50 条</option><option value="100">每页 100 条</option></select>
+                  </label>
+                </div>
+                <div class="toolbar__right"><button id="referrer-refresh" class="button button-quiet" type="button">刷新</button></div>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <caption class="sr-only">推荐人汇总：每张推荐人卡密带来的订单数、累计加天与当前到期时间。</caption>
+                  <thead><tr><th>推荐人卡密</th><th>卡状态</th><th>推荐码</th><th>成功</th><th>累计加天</th><th>待结算</th><th>未发放</th><th>当前到期</th><th>最近一次</th></tr></thead>
+                  <tbody id="referrer-table"><tr><td colspan="9" class="empty-state">连接后加载推荐人汇总</td></tr></tbody>
+                </table>
+              </div>
+              <div class="table-footer"><span id="referrer-summary">--</span><div class="pagination" aria-label="推荐人汇总分页"><button id="referrer-previous-page" class="button button-quiet" type="button" disabled>上一页</button><span id="referrer-page-label">第 1 / 1 页</span><button id="referrer-next-page" class="button button-quiet" type="button" disabled>下一页</button></div></div>
             </section>
           </section>
 

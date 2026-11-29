@@ -376,6 +376,10 @@ async function connect() {
     await Promise.all([
       loadDashboard({ refreshSupabaseHealth: true, forceSeries: true }),
       loadPrices({ force: true }),
+      loadReferralSettings({ force: true }).catch((error) => setReferralStatus(error.message, "error")),
+      // 这两张表失败不该拖垮登录（它们只是账本视图），各自吞掉错误，进到推荐页会再刷一次。
+      loadReferralRewards().catch(() => undefined),
+      loadReferralReferrers().catch(() => undefined),
       loadNotice({ force: true }).catch((error) =>
         setNoticeStatus(`公告读取失败：${error.message}`, true)
       ),
@@ -602,6 +606,9 @@ function updateNavCounts() {
   const orders = $("#nav-count-orders");
   if (licenses) licenses.textContent = state.total ? String(state.total) : "";
   if (orders) orders.textContent = state.orders.total ? String(state.orders.total) : "";
+  // 推荐记录只有几条的时候正是最该被注意到的时候（多半意味着有人试了但没成）。
+  const referral = $("#nav-count-referral");
+  if (referral) referral.textContent = referralState.total ? String(referralState.total) : "";
 }
 
 /**
@@ -621,6 +628,8 @@ async function refreshAll() {
   try {
     await loadDashboard({ refreshSupabaseHealth: true });
     await loadPrices();
+    await loadReferralRewards();
+    await loadReferralReferrers();
     await loadNotice().catch((error) => setNoticeStatus(`公告读取失败：${error.message}`, true));
     await loadSeries({ force: true });
     showToast("数据已刷新");
@@ -1529,7 +1538,7 @@ function exportCurrentPageOrders() {
  * 浏览器不会往**只读**字段里填凭据，于是加载即只读、用户真要输入时（点击/聚焦/按键）立刻解除：
  * 正常打字感受不到多出来的步骤，而自动填充没有落脚点了。
  */
-const GUARDED_QUERY_INPUTS = ["#search-filter", "#device-search", "#order-search"];
+const GUARDED_QUERY_INPUTS = ["#search-filter", "#device-search", "#order-search", "#referrer-search"];
 
 function releaseQueryGuard(input) {
   if (!input) return;
@@ -1759,6 +1768,320 @@ async function savePrices() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// 推荐码（#/referral）。设置面板 + 发奖记录表。
+//
+// 面板与定价页同一套形态（改动才允许保存、保存后回读），因为这里改的每一个数字
+// 都直接决定给真实用户发多少天 —— 静默保存错值比"保存按钮点不动"严重得多。
+// ---------------------------------------------------------------------------
+
+const REFERRAL_SETTINGS_ENDPOINT = "/v1/admin/referral-settings";
+const REFERRAL_REWARDS_ENDPOINT = "/v1/admin/referral-rewards";
+const referralState = {
+  loaded: null,
+  saving: false,
+  page: 1,
+  pageSize: 20,
+  total: 0,
+  items: [],
+};
+
+// 奖励只有一种给法：加到推荐码对应的那张卡上（站主 2026-11-29 定稿，签发新码已废弃），
+// 所以这里没有"结算方式"，也没有领取期 —— 付款到账就加，界面上不需要那两项。
+const referralFields = [
+  { id: "#referral-enabled", key: "enabled", kind: "bool" },
+  { id: "#referral-days", key: "rewardDays", kind: "int", min: 1, max: 365 },
+  { id: "#referral-plans", key: "qualifyingPlanDays", kind: "plans" },
+  { id: "#referral-daily", key: "dailyLimit", kind: "int", min: 0, max: 100 },
+  { id: "#referral-window", key: "windowLimit", kind: "int", min: 0, max: 1000 },
+  { id: "#referral-total", key: "totalLimit", kind: "int", min: 0, max: 100000 },
+  { id: "#referral-ip", key: "ipDailyLimit", kind: "int", min: 0, max: 1000 },
+];
+
+function setReferralStatus(message, tone) {
+  const el = $("#referral-status");
+  if (!el) return;
+  el.textContent = message || "";
+  el.hidden = !message;
+  el.className = tone === "error" ? "price-warning" : "";
+}
+
+function readReferralInputs() {
+  const patch = {};
+  for (const field of referralFields) {
+    const node = $(field.id);
+    if (!node) return { patch: null, error: "推荐设置表单不完整，请刷新页面" };
+    const raw = String(node.value).trim();
+    if (field.kind === "bool") {
+      patch[field.key] = raw === "true";
+      continue;
+    }
+    if (field.kind === "plans") {
+      const parts = raw.split(/[,，\s]+/).filter(Boolean);
+      if (!parts.length) return { patch: null, error: "达标套餐至少要填一个天数" };
+      const days = [];
+      for (const part of parts) {
+        const value = Number(part);
+        if (!Number.isInteger(value) || value < 1 || value > 36500) {
+          return { patch: null, error: "达标套餐只能是 1–36500 的整数天数，逗号分隔" };
+        }
+        if (!days.includes(value)) days.push(value);
+      }
+      patch[field.key] = days.sort((left, right) => left - right);
+      continue;
+    }
+    const value = Number(raw);
+    if (raw === "" || !Number.isInteger(value) || value < field.min || value > field.max) {
+      return { patch: null, error: `「${node.closest("label")?.querySelector("span")?.textContent || field.key}」必须是 ${field.min}–${field.max} 的整数` };
+    }
+    patch[field.key] = value;
+  }
+  return { patch, error: "" };
+}
+
+/** 与已加载值逐项比较；任何一个字段非法就返回 null（此时按钮必须禁用）。 */
+function referralChanges() {
+  const { patch, error } = readReferralInputs();
+  if (!patch) return { changes: null, error };
+  if (!referralState.loaded) return { changes: null, error: "" };
+  const loaded = referralState.loaded;
+  const changes = [];
+  for (const [key, value] of Object.entries(patch)) {
+    const before = loaded[key];
+    const same = Array.isArray(value) && Array.isArray(before)
+      ? value.length === before.length && value.every((item, index) => item === before[index])
+      : value === before;
+    if (!same) changes.push({ key, from: before, to: value });
+  }
+  return { changes, error: "" };
+}
+
+function syncReferralForm() {
+  const { changes, error } = referralChanges();
+  const button = $("#referral-save");
+  if (!button) return;
+  button.disabled = changes === null || changes.length === 0 || referralState.saving;
+  button.textContent = referralState.saving ? "保存中…" : "保存设置";
+  if (error) setReferralStatus(error, "error");
+  else if (changes && changes.length) setReferralStatus(`有 ${changes.length} 项未保存的改动`);
+  else setReferralStatus("");
+}
+
+function renderReferralSettings(settings) {
+  referralState.loaded = settings;
+  const windowNode = $("#referral-window-days");
+  if (windowNode) windowNode.textContent = `/ ${settings.windowDays} 天`;
+  for (const field of referralFields) {
+    const node = $(field.id);
+    if (!node) continue;
+    const value = settings[field.key];
+    if (field.kind === "bool") node.value = value ? "true" : "false";
+    else if (field.kind === "plans") node.value = (value || []).join(",");
+    else node.value = value === undefined || value === null ? "" : String(value);
+  }
+  syncReferralForm();
+  updateNavCounts();
+}
+
+async function loadReferralSettings({ force = false } = {}) {
+  if (!hasAdminAccess()) return;
+  if (!force && referralChanges().changes?.length) return;
+  try {
+    const body = await api(REFERRAL_SETTINGS_ENDPOINT, { method: "GET", endpoint: SUPABASE_API });
+    if (body.tableReady === false) {
+      // 表还没建（迁移没跑）：表单保持禁用，而不是摆一串空值让管理员"保存"出脏配置。
+      referralState.loaded = null;
+      setReferralStatus("推荐表还没建（数据库迁移未执行），保存已禁用", "error");
+      syncReferralForm();
+      return;
+    }
+    if (!body.settings || typeof body.settings !== "object") {
+      referralState.loaded = null;
+      setReferralStatus("推荐设置读不到，保存已禁用", "error");
+      syncReferralForm();
+      return;
+    }
+    renderReferralSettings(body.settings);
+  } catch (error) {
+    referralState.loaded = null;
+    setReferralStatus(error.message, "error");
+    syncReferralForm();
+  }
+}
+
+async function saveReferralSettings() {
+  const { changes, error } = referralChanges();
+  if (!changes || !changes.length) return;
+  if (error) {
+    setReferralStatus(error, "error");
+    showToast(error, true);
+    return;
+  }
+  const patch = {};
+  for (const item of changes) patch[item.key] = item.to;
+  referralState.saving = true;
+  syncReferralForm();
+  try {
+    const body = await api(REFERRAL_SETTINGS_ENDPOINT, { method: "POST", endpoint: SUPABASE_API, body: JSON.stringify(patch) });
+    renderReferralSettings(body.settings || referralState.loaded);
+    const warnings = body.warnings || [];
+    setReferralStatus(warnings.length ? warnings.join("；") : `已保存 ${changes.length} 项改动`, warnings.length ? "error" : "");
+    showToast(warnings.length ? "已保存，但有提示" : "推荐设置已保存");
+  } catch (saveError) {
+    setReferralStatus(saveError.message, "error");
+    showToast(saveError.message, true);
+  } finally {
+    referralState.saving = false;
+    syncReferralForm();
+  }
+}
+
+const referralRewardLabels = { granted: "已发放", pending: "待结算", denied: "已拒绝", revoked: "已作废" };
+/** 拒绝原因是代码里的枚举，直接铺在中文界面上等于让人猜；这里翻成人话再显示。 */
+const referralDenyLabels = {
+  DAILY_CAP: "当天名额已满",
+  DISABLED: "到账时功能已关闭",
+  REFERRER_NOT_EXTENDABLE: "推荐人那张卡当前无法延长",
+};
+
+function renderReferralTable() {
+  const pageCount = Math.max(1, Math.ceil(referralState.total / referralState.pageSize));
+  if (referralState.page > pageCount) referralState.page = pageCount;
+  const table = $("#referral-table");
+  if (!table) return;
+  if (!referralState.items.length) {
+    table.innerHTML = '<tr><td colspan="7" class="empty-state">还没有推荐记录（功能开启后，买家在付款页填推荐码并完成付款才会产生）</td></tr>';
+  } else {
+    table.innerHTML = referralState.items.map((item) => {
+      const short = (value) => (value ? `${String(value).slice(0, 8)}…` : "--");
+      const reason = item.status === "denied" || item.status === "revoked"
+        ? `<br /><span class="status-badge status-${item.status === "revoked" ? "revoked" : "expired"}">${escapeHtml(item.denyReason ? referralDenyLabels[item.denyReason] || item.denyReason : referralRewardLabels[item.status] || item.status)}</span>`
+        : "";
+      return `<tr>
+        <td class="time-cell">${formatDate(item.createdAt)}</td>
+        <td title="${escapeAttribute(item.referrerLicenseId)}">${escapeHtml(short(item.referrerLicenseId))}</td>
+        <td title="${escapeAttribute(item.orderId)}">${escapeHtml(short(item.orderId))}</td>
+        <td>${item.planDays ? `+${item.planDays} 天` : "--"}</td>
+        <td class="time-cell">${item.addedExpiresAt ? formatDate(item.addedExpiresAt) : "--"}</td>
+        <td><span class="status-badge status-${escapeAttribute(item.status)}">${escapeHtml(referralRewardLabels[item.status] || item.status)}</span>${reason}</td>
+        <td><div class="row-actions">
+          ${item.status === "granted" || item.status === "pending" ? `<button type="button" class="button button-quiet" data-referral-action="void" data-id="${escapeAttribute(item.rewardId)}">作废</button>` : ""}
+        </div></td>
+      </tr>`;
+    }).join("");
+  }
+  $("#referral-summary").textContent = referralState.total ? `共 ${referralState.total} 条` : "暂无记录";
+  $("#referral-page-label").textContent = `第 ${referralState.page} / ${pageCount} 页`;
+  $("#referral-previous-page").disabled = referralState.page <= 1;
+  $("#referral-next-page").disabled = referralState.page >= pageCount;
+  updateNavCounts();
+}
+
+async function loadReferralRewards() {
+  if (!hasAdminAccess()) return;
+  const query = new URLSearchParams({ page: String(referralState.page), pageSize: String(referralState.pageSize) });
+  const status = $("#referral-status-filter")?.value || "";
+  if (status) query.set("status", status);
+  try {
+    const body = await api(`${REFERRAL_REWARDS_ENDPOINT}?${query}`, { method: "GET", endpoint: SUPABASE_API });
+    referralState.total = Number(body.total || 0);
+    referralState.items = body.items || [];
+    renderReferralTable();
+  } catch (error) {
+    referralState.items = [];
+    referralState.total = 0;
+    const table = $("#referral-table");
+    if (table) table.innerHTML = `<tr><td colspan="7" class="empty-state">${escapeHtml(error.message)}</td></tr>`;
+  }
+}
+
+/**
+ * 作废一条奖励。刻意**不回扣天数**：延长已经写进 licenses.expires_at，而那次之后这张卡
+ * 可能又被人工延长过，猜着往回减就是误伤真实用户。这里只是把账本标记成"不该给"，
+ * 真要收回请去「激活码库存」页直接改那张卡的到期时间。
+ */
+async function handleReferralAction(event) {
+  const button = event.target.closest("[data-referral-action]");
+  if (!button) return;
+  const action = button.dataset.referralAction;
+  const id = button.dataset.id;
+  if (action !== "void" || !id) return;
+  if (!window.confirm("作废这条推荐奖励？\n\n已加到推荐人卡上的天数不会自动扣回（那需要重算到期时间，容易误伤后来又被延长过的卡）。要收回请到「激活码库存」页手动调整那张卡。")) return;
+  button.disabled = true;
+  try {
+    await api(`${REFERRAL_REWARDS_ENDPOINT}/${encodeURIComponent(id)}/void`, { method: "POST", endpoint: SUPABASE_API });
+    showToast("该奖励已作废");
+    await loadReferralRewards();
+  } catch (error) {
+    showToast(error.message, true);
+    button.disabled = false;
+  }
+}
+
+const REFERRER_ENDPOINT = "/v1/admin/referral-referrers";
+const referrerState = { page: 1, pageSize: 20, total: 0, grantedDays: 0, items: [] };
+const referrerStatusLabels = { unused: "未使用", active: "已激活", expired: "已过期", revoked: "已撤销" };
+
+/**
+ * 推荐人汇总表。
+ *
+ * "成功 / 累计加天"只统计 granted（被作废的那几笔不算贡献），待结算与未发放单独成列：
+ * 运营真正要分开看的是"钱到了还没加"和"加了又被作废"，混成一个数字就不知道该去查哪一单。
+ */
+function renderReferrerTable() {
+  const pageCount = Math.max(1, Math.ceil(referrerState.total / referrerState.pageSize));
+  if (referrerState.page > pageCount) referrerState.page = pageCount;
+  const table = $("#referrer-table");
+  if (!table) return;
+  if (!referrerState.items.length) {
+    table.innerHTML = '<tr><td colspan="9" class="empty-state">还没有推荐人（每张卡发出去那一刻就有推荐码，但只有别人填上并付款成功才会出现在这里）</td></tr>';
+  } else {
+    table.innerHTML = referrerState.items.map((item) => {
+      const prefix = item.codePrefix ? `${escapeHtml(String(item.codePrefix).toUpperCase())}…` : "--";
+      const status = item.status
+        ? `<span class="status-badge status-${escapeAttribute(item.status)}">${escapeHtml(referrerStatusLabels[item.status] || item.status)}</span>`
+        : "--";
+      return `<tr>
+        <td title="${escapeAttribute(item.note ? `${item.referrerLicenseId} · ${item.note}` : item.referrerLicenseId)}">${prefix}</td>
+        <td>${status}</td>
+        <td>${item.referralPrefix ? escapeHtml(String(item.referralPrefix).toUpperCase()) : "--"}</td>
+        <td>${item.grantedCount ? `${item.grantedCount} 单` : "--"}</td>
+        <td>${item.grantedDays ? `+${item.grantedDays} 天` : "--"}</td>
+        <td>${item.pendingCount ? `<span class="status-badge status-pending">${item.pendingCount}</span>` : "--"}</td>
+        <td>${item.deniedCount ? `<span class="status-badge status-expired">${item.deniedCount}</span>` : "--"}</td>
+        <td class="time-cell">${item.expiresAt ? formatDate(item.expiresAt) : "--"}</td>
+        <td class="time-cell">${item.lastAt ? formatDate(item.lastAt) : "--"}</td>
+      </tr>`;
+    }).join("");
+  }
+  $("#referrer-summary").textContent = referrerState.total
+    ? `共 ${referrerState.total} 位推荐人 · 累计加 ${referrerState.grantedDays} 天`
+    : "暂无记录";
+  $("#referrer-page-label").textContent = `第 ${referrerState.page} / ${pageCount} 页`;
+  $("#referrer-previous-page").disabled = referrerState.page <= 1;
+  $("#referrer-next-page").disabled = referrerState.page >= pageCount;
+}
+
+async function loadReferralReferrers() {
+  if (!hasAdminAccess()) return;
+  const table = $("#referrer-table");
+  const query = new URLSearchParams({ page: String(referrerState.page), pageSize: String(referrerState.pageSize) });
+  const search = ($("#referrer-search")?.value || "").trim();
+  if (search) query.set("search", search);
+  try {
+    const body = await api(`${REFERRER_ENDPOINT}?${query}`, { method: "GET", endpoint: SUPABASE_API });
+    referrerState.total = Number(body.total || 0);
+    referrerState.grantedDays = Number(body.grantedDays || 0);
+    referrerState.items = body.items || [];
+    renderReferrerTable();
+  } catch (error) {
+    referrerState.items = [];
+    referrerState.total = 0;
+    referrerState.grantedDays = 0;
+    if (table) table.innerHTML = `<tr><td colspan="9" class="empty-state">${escapeHtml(error.message)}</td></tr>`;
+  }
+}
+
 const NOTICE_ENDPOINT = "/v1/admin/app-notice";
 const noticeState = { loaded: null, saving: false };
 
@@ -1969,6 +2292,72 @@ $("#device-table").addEventListener("click", handleDeviceAction);
 $("#device-previous-page").addEventListener("click", () => deviceGoToPage(state.devices.page - 1));
 $("#device-next-page").addEventListener("click", () => deviceGoToPage(state.devices.page + 1));
 
+// 推荐码页
+for (const field of referralFields) {
+  const node = $(field.id);
+  if (!node) continue;
+  node.addEventListener("input", syncReferralForm);
+  node.addEventListener("change", syncReferralForm);
+}
+$("#referral-save").addEventListener("click", saveReferralSettings);
+$("#referral-table").addEventListener("click", handleReferralAction);
+$("#referral-status-filter").addEventListener("change", () => {
+  referralState.page = 1;
+  loadReferralRewards();
+});
+$("#referral-page-size").addEventListener("change", (event) => {
+  const size = Number(event.target.value);
+  if (![20, 50, 100].includes(size)) return;
+  referralState.pageSize = size;
+  referralState.page = 1;
+  loadReferralRewards().catch((error) => showToast(error.message, true));
+});
+$("#referral-refresh").addEventListener("click", () => {
+  if (!hasAdminAccess()) return;
+  Promise.all([loadReferralSettings({ force: true }), loadReferralRewards(), loadReferralReferrers()])
+    .then(() => showToast("推荐数据已刷新"))
+    .catch((error) => showToast(error.message, true));
+});
+$("#referral-previous-page").addEventListener("click", () => {
+  if (referralState.page > 1) { referralState.page -= 1; loadReferralRewards(); }
+});
+$("#referral-next-page").addEventListener("click", () => {
+  referralState.page += 1;
+  loadReferralRewards();
+});
+
+// 推荐人汇总：只读聚合表，跟着发奖记录一起刷新
+$("#referrer-search").addEventListener("keydown", (event) => {
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  referrerState.page = 1;
+  loadReferralReferrers().catch((error) => showToast(error.message, true));
+});
+$("#referrer-search").addEventListener("change", () => {
+  referrerState.page = 1;
+  loadReferralReferrers().catch((error) => showToast(error.message, true));
+});
+$("#referrer-page-size").addEventListener("change", (event) => {
+  const size = Number(event.target.value);
+  if (![20, 50, 100].includes(size)) return;
+  referrerState.pageSize = size;
+  referrerState.page = 1;
+  loadReferralReferrers().catch((error) => showToast(error.message, true));
+});
+$("#referrer-refresh").addEventListener("click", () => {
+  if (!hasAdminAccess()) return;
+  loadReferralReferrers()
+    .then(() => showToast("推荐人汇总已刷新"))
+    .catch((error) => showToast(error.message, true));
+});
+$("#referrer-previous-page").addEventListener("click", () => {
+  if (referrerState.page > 1) { referrerState.page -= 1; loadReferralReferrers(); }
+});
+$("#referrer-next-page").addEventListener("click", () => {
+  referrerState.page += 1;
+  loadReferralReferrers();
+});
+
 // 重置：清条件并重新查，不是只把输入框擦干净
 $("#license-reset").addEventListener("click", () => {
   $("#status-filter").value = "";
@@ -2061,6 +2450,11 @@ initView({
   onNavigate: (view) => {
     // 折线是按容器宽度量的，图在隐藏的分屏里量到的是 0，所以回到总览要按真实宽度重画一次。
     if (view === "overview" && state.series) renderSeries();
+    // 推荐页两张表都是账本快照，进页就重取一次，免得挂着几十分钟前的数字下判断。
+    if (view === "referral") {
+      loadReferralRewards().catch((error) => showToast(error.message, true));
+      loadReferralReferrers().catch((error) => showToast(error.message, true));
+    }
   },
 });
 
