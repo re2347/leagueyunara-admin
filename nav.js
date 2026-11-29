@@ -9,7 +9,7 @@
  * 客户端侧栏那套双边缘弹簧：前缘快、后缘慢且晚起步，于是药丸在移动途中被拉长、
  * 到位后弹回。用背景色切换做不到这个手感。
  */
-const VIEW_ORDER = ["overview", "licenses", "devices", "issue", "orders", "pricing", "referral", "notice", "service"];
+export const VIEW_ORDER = ["overview", "licenses", "devices", "issue", "orders", "pricing", "referral", "notice", "service"];
 const VIEW_META = {
   overview: { title: "仪表盘", desc: "欢迎回来。这里是当前授权服务的概览。" },
   licenses: { title: "激活码库存", desc: "生成、查看和维护 LeagueYunara 的授权密钥。" },

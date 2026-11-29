@@ -3,7 +3,7 @@ import { resolveApiUrl, shouldTryAdminApiFallback } from "./api-failover-policy.
 import { shouldRedirectToStaticFallback } from "./host-failover-policy.js";
 import { shouldDeferLicenseRefresh } from "./note-refresh-policy.js";
 import { adminKeyFieldAfterConnect, adminKeyPlaceholder, resolveConnectKey, shouldOfferClearAdminKey } from "./admin-key-policy.js";
-import { initView } from "./nav.js";
+import { initView, VIEW_ORDER } from "./nav.js";
 import { renderDonut, renderLineChart } from "./series.js";
 import { initMask } from "./mask.js";
 
@@ -2514,25 +2514,33 @@ $("#logout-button").addEventListener("click", logout);
 // Keep a previously loaded copy available when the static host is rate-limited
 // or temporarily unreachable. The worker handles navigation fallback; this
 // registration is intentionally best-effort so it never blocks the console.
-// 版本握手：静态台的 HTML 走网络、脚本可能落在旧缓存里，两边对不上时
-// 菜单点了不会切页。发现不一致就清一次缓存并重载（每个 build 只做一次）。
+// 版本握手：静态台的 HTML 走网络、脚本可能落在旧缓存里。两边对不上时的
+// 症状就是"点菜单没反应"（hash 变了，但旧 nav.js 不认识这个视图，落回首页）。
+// 这里比两处：build 号是否一致、页面上每个视图 nav.js 是否都认识。
+// 不一致就清一次缓存并重载，同一个原因只重载一次，避免死循环。
 const APP_BUILD = "20261129-1";
-const declaredBuild = document.body?.dataset?.build || "";
-if (declaredBuild && declaredBuild !== APP_BUILD) {
-  const guard = "admin-build-reload";
-  if (sessionStorage.getItem(guard) !== declaredBuild) {
-    sessionStorage.setItem(guard, declaredBuild);
-    Promise.resolve()
-      .then(async () => {
-        const registrations = (await navigator.serviceWorker?.getRegistrations?.()) || [];
-        await Promise.all(registrations.map((item) => item.unregister()));
-        const keys = await caches.keys();
-        await Promise.all(keys.map((key) => caches.delete(key)));
-      })
-      .catch(() => {})
-      .then(() => window.location.reload());
-  }
+const BUILD_GUARD = "admin-build-reload";
+
+function hardReloadOnce(reason) {
+  if (sessionStorage.getItem(BUILD_GUARD) === reason) return;
+  sessionStorage.setItem(BUILD_GUARD, reason);
+  Promise.resolve()
+    .then(async () => {
+      const registrations = (await navigator.serviceWorker?.getRegistrations?.()) || [];
+      await Promise.all(registrations.map((item) => item.unregister()));
+      const keys = await caches.keys();
+      await Promise.all(keys.map((key) => caches.delete(key)));
+    })
+    .catch(() => {})
+    .then(() => window.location.reload());
 }
+
+const declaredBuild = document.body?.dataset?.build || "";
+if (declaredBuild && declaredBuild !== APP_BUILD) hardReloadOnce(`build:${declaredBuild}`);
+
+const DOM_VIEWS = [...document.querySelectorAll(".view[data-view]")].map((node) => node.dataset.view);
+const unknownViews = DOM_VIEWS.filter((view) => !VIEW_ORDER.includes(view));
+if (unknownViews.length) hardReloadOnce(`views:${unknownViews.join(",")}`);
 
 if ("serviceWorker" in navigator) {
   // updateViaCache: "none" —— sw.js 自己在缓存名单里，浏览器若按 HTTP 缓存
