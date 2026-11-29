@@ -8,7 +8,7 @@
 // 光有后端接口的话管理员根本找不到开关在哪。
 // v25：推荐页加「推荐人汇总」卡（第三张表 + 搜索/翻页）。旧壳点进去只有两张表，
 // 而且 app.js 里查 #referrer-table 会拿到 null。
-const CACHE_NAME = "yunara-admin-static-v26";
+const CACHE_NAME = "yunara-admin-static-v27";
 const PRIMARY_HOST = "wind-xber.upma.site";
 const FALLBACK_PAGE = "https://re2347.github.io/leagueyunara-admin/";
 const STATIC_ASSETS = [
@@ -70,7 +70,28 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // 静态资产：缓存优先 + 后台刷新。
+  // 脚本走网络优先。
+  //
+  // 静态台最容易出的故障不是"慢"，而是"新 HTML 配旧脚本"：缓存优先会让旧
+  // app.js / nav.js 顶掉新壳，症状是点菜单没反应（hash 变了，旧 nav.js 不认这个
+  // 视图就落回首页）。脚本体积小、数量少，直连的代价可以接受。
+  if (request.destination === "script") {
+    event.respondWith((async () => {
+      try {
+        const response = await fetch(request, { cache: "reload" });
+        if (response.ok) {
+          const cache = await caches.open(CACHE_NAME);
+          await cache.put(request, response.clone());
+        }
+        return response;
+      } catch {
+        return (await caches.match(request)) || Response.error();
+      }
+    })());
+    return;
+  }
+
+  // 其他静态资产：缓存优先 + 后台刷新。
   //
   // 原先是"必须先联网，失败才回缓存"，而这条链路每个资产都要吃一次高 RTT
   // （实测二次打开 11 个请求全部走网络、缓存命中 0），等于缓存形同虚设。
