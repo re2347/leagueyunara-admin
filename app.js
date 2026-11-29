@@ -2411,6 +2411,49 @@ bind("#referral-backfill", "click", () => {
   backfillReferralCodes();
 });
 
+/**
+ * 打开推荐码页时自动补一次（每台浏览器只跑一次）。
+ *
+ * 补齐要服务端密钥，只能登录后由浏览器发起；但"每张卡都得有推荐码"是常态需求，
+ * 不该要求人记得点按钮。跑过一遍就写本地标记，之后只走按钮，避免每次进页面都扫全表。
+ */
+const REFERRAL_BACKFILL_FLAG = "admin-referral-backfill-v1";
+async function autoBackfillOnce() {
+  try {
+    if (localStorage.getItem(REFERRAL_BACKFILL_FLAG)) return;
+  } catch {
+    return;
+  }
+  let rounds = 0;
+  let remaining = 0;
+  let created = 0;
+  try {
+    do {
+      const body = await api("/v1/admin/referral-backfill?batch=200", { method: "POST", endpoint: SUPABASE_API });
+      created += Number(body.created || 0);
+      remaining = Number(body.remaining || 0);
+      rounds += 1;
+    } while (remaining > 0 && rounds < 30);
+    if (remaining === 0) {
+      try {
+        localStorage.setItem(REFERRAL_BACKFILL_FLAG, String(Date.now()));
+      } catch {
+        /* 隐私模式存不了就算了，下次再补一遍也无害（接口幂等） */
+      }
+    }
+    if (created > 0) {
+      const status = $("#referral-backfill-status");
+      if (status) {
+        status.hidden = false;
+        status.textContent = `已自动为 ${created} 张老卡补上推荐码`;
+      }
+      await Promise.all([loadReferralReferrers().catch(() => undefined)]);
+    }
+  } catch {
+    /* 自动补齐失败不打扰：管理员可以手动点按钮 */
+  }
+}
+
 // 重置：清条件并重新查，不是只把输入框擦干净
 $("#license-reset").addEventListener("click", () => {
   $("#status-filter").value = "";
@@ -2507,6 +2550,7 @@ initView({
     if (view === "referral") {
       loadReferralRewards().catch((error) => showToast(error.message, true));
       loadReferralReferrers().catch((error) => showToast(error.message, true));
+      autoBackfillOnce();
     }
   },
 });
