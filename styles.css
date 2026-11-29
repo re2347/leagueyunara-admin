@@ -489,6 +489,17 @@ html[data-mask="sensitive"] .sensitive::after { content: "••••••"; l
 .price-foot { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
 .price-notes { display: grid; gap: 5px; color: var(--faint); font-size: 11px; line-height: 1.6; }
 .price-warning { color: var(--danger); }
+/* 推荐码页的说明区：参数多，每条都要说清"按谁算、什么时候算"。这些句子塞进 11px 的
+   price-cell 里读不出来，所以单独给一块正文区，字号回到 12px、行高放宽。 */
+.price-guide { display: grid; gap: 10px; padding: 15px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-soft); }
+.price-guide h3 { margin: 0; color: var(--ink); font-size: 12px; font-weight: 650; letter-spacing: 0.01em; }
+.price-guide__list { display: grid; gap: 10px; margin: 0; }
+.price-guide__list > div { display: grid; gap: 3px; }
+.price-guide__list dt { color: var(--ink); font-size: 12px; font-weight: 650; }
+.price-guide__list dd { margin: 0; max-width: 92ch; color: var(--muted); font-size: 12px; line-height: 1.7; }
+.price-guide__steps { display: grid; gap: 4px; margin: 0; padding-left: 20px; max-width: 92ch; color: var(--muted); font-size: 12px; line-height: 1.7; }
+.price-guide__note { margin: 0; max-width: 92ch; color: var(--faint); font-size: 11px; line-height: 1.65; }
+.price-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 .notice-form { display: grid; gap: 14px; }
 .notice-head-row { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 12px; }

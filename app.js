@@ -2368,6 +2368,49 @@ bind("#referrer-next-page", "click", () => {
   loadReferralReferrers();
 });
 
+/**
+ * 给存量卡密补齐推荐码。
+ *
+ * 推荐码是随机派生 + HMAC 索引 + 密封存储，数据库里算不出来（密钥只在服务端），所以只能
+ * 由服务端补。接口一次补一批并回传 remaining，这里循环点到 0；上限 30 轮只是防手滑，
+ * 真到那一步提示"再点一次"也不会出错——接口是幂等的。
+ */
+async function backfillReferralCodes() {
+  const button = $("#referral-backfill");
+  const status = $("#referral-backfill-status");
+  if (button) button.disabled = true;
+  let created = 0;
+  let remaining = 0;
+  let rounds = 0;
+  try {
+    do {
+      const body = await api("/v1/admin/referral-backfill?batch=200", { method: "POST", endpoint: SUPABASE_API });
+      created += Number(body.created || 0);
+      remaining = Number(body.remaining || 0);
+      rounds += 1;
+      if (status) {
+        status.hidden = false;
+        status.textContent = `正在补齐… 已新建 ${created} 张，还剩 ${remaining} 张`;
+      }
+    } while (remaining > 0 && rounds < 30);
+    if (status) {
+      status.textContent = remaining > 0
+        ? `本轮新建 ${created} 张，还剩 ${remaining} 张，再点一次继续`
+        : `已补齐：本轮新建 ${created} 张推荐码`;
+    }
+    showToast(remaining > 0 ? "还有没补完的，再点一次继续" : `推荐码补齐完成，共新建 ${created} 张`);
+    await Promise.all([loadReferralReferrers().catch(() => undefined), loadReferralRewards().catch(() => undefined)]);
+  } catch (error) {
+    showToast(error.message, true);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+bind("#referral-backfill", "click", () => {
+  if (!hasAdminAccess()) return;
+  backfillReferralCodes();
+});
+
 // 重置：清条件并重新查，不是只把输入框擦干净
 $("#license-reset").addEventListener("click", () => {
   $("#status-filter").value = "";
@@ -2518,7 +2561,7 @@ $("#logout-button").addEventListener("click", logout);
 // 症状就是"点菜单没反应"（hash 变了，但旧 nav.js 不认识这个视图，落回首页）。
 // 这里比两处：build 号是否一致、页面上每个视图 nav.js 是否都认识。
 // 不一致就清一次缓存并重载，同一个原因只重载一次，避免死循环。
-const APP_BUILD = "20261129-1";
+const APP_BUILD = "20261129-2";
 const BUILD_GUARD = "admin-build-reload";
 
 function hardReloadOnce(reason) {

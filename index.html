@@ -23,7 +23,7 @@
     <link rel="modulepreload" href="./series.js" />
     <link rel="modulepreload" href="./mask.js" />
   </head>
-  <body data-build="20261129-1">
+  <body data-build="20261129-2">
     <a class="skip-link" href="#main">跳到主要内容</a>
     <div class="app-shell" id="app-shell">
       <aside class="sider" id="sidebar">
@@ -435,25 +435,82 @@
               <div class="card__head">
                 <div>
                   <h2 id="referral-settings-title">推荐功能</h2>
-                  <p class="card__desc">开关与上限都在这里改，保存后立即生效。关闭时付款页的推荐码框会隐藏、新单一律拒收，但已经加到卡上的天数不会回退。</p>
+                  <p class="card__desc">买家在付款页填上别人的推荐码，<b>付款到账的那一刻</b>系统就把天数加到推荐人那张卡上——推荐人不用重新激活软件，也不会另外发一张新卡。改完点「保存设置」立即生效；关掉开关后付款页的推荐码框会隐藏、新单一律拒收，但<b>已经加到卡上的天数不会回退</b>。</p>
                 </div>
               </div>
               <div class="price-form">
                 <div class="price-grid">
-                  <label class="price-cell"><span>功能开关</span><select id="referral-enabled"><option value="false">关闭</option><option value="true">开启</option></select></label>
-                  <label class="price-cell"><span>奖励天数</span><span class="price-input"><input id="referral-days" type="number" min="1" max="365" step="1" inputmode="numeric" autocomplete="off" /><i>天</i></span></label>
-                  <label class="price-cell"><span>达标套餐</span><span class="price-input"><input id="referral-plans" type="text" maxlength="40" autocomplete="off" placeholder="30" /></span><em>逗号分隔天数</em></label>
-                  <label class="price-cell"><span>每人每天</span><span class="price-input"><input id="referral-daily" type="number" min="0" max="100" step="1" inputmode="numeric" autocomplete="off" /><i>次</i></span></label>
-                  <label class="price-cell"><span>滚动上限</span><span class="price-input"><input id="referral-window" type="number" min="0" max="1000" step="1" inputmode="numeric" autocomplete="off" /><i>次</i></span><em id="referral-window-days">/ 30 天</em></label>
-                  <label class="price-cell"><span>终身上限</span><span class="price-input"><input id="referral-total" type="number" min="0" max="100000" step="1" inputmode="numeric" autocomplete="off" /><i>次</i></span></label>
-                  <label class="price-cell"><span>同 IP 每天</span><span class="price-input"><input id="referral-ip" type="number" min="0" max="1000" step="1" inputmode="numeric" autocomplete="off" /><i>次</i></span><em>挡一人多邮箱刷</em></label>
+                  <label class="price-cell"><span>功能开关</span><select id="referral-enabled"><option value="false">关闭</option><option value="true">开启</option></select><em>关闭 = 付款页不收推荐码</em></label>
+                  <label class="price-cell"><span>奖励天数</span><span class="price-input"><input id="referral-days" type="number" min="1" max="365" step="1" inputmode="numeric" autocomplete="off" /><i>天</i></span><em>加到推荐人卡的到期时间上</em></label>
+                  <label class="price-cell"><span>达标套餐</span><input id="referral-plans" type="text" maxlength="40" autocomplete="off" placeholder="30" /><em>只认这些天数，逗号分隔</em></label>
+                  <label class="price-cell"><span>每人每天</span><span class="price-input"><input id="referral-daily" type="number" min="0" max="100" step="1" inputmode="numeric" autocomplete="off" /><i>次</i></span><em>同一个推荐人一天最多几单</em></label>
+                  <label class="price-cell"><span>滚动上限</span><span class="price-input"><input id="referral-window" type="number" min="0" max="1000" step="1" inputmode="numeric" autocomplete="off" /><i>次</i></span><em id="referral-window-days">/ 30 天 内最多几单</em></label>
+                  <label class="price-cell"><span>终身上限</span><span class="price-input"><input id="referral-total" type="number" min="0" max="100000" step="1" inputmode="numeric" autocomplete="off" /><i>次</i></span><em>这张卡一辈子最多几单</em></label>
+                  <label class="price-cell"><span>同 IP 每天</span><span class="price-input"><input id="referral-ip" type="number" min="0" max="1000" step="1" inputmode="numeric" autocomplete="off" /><i>次</i></span><em>同一个 IP 一天最多几单</em></label>
                 </div>
+
+                <div class="price-guide" aria-labelledby="referral-guide-title">
+                  <h3 id="referral-guide-title">每个数字到底管什么（按谁算、什么时候算）</h3>
+                  <dl class="price-guide__list">
+                    <div>
+                      <dt>功能开关</dt>
+                      <dd>总闸。关闭时付款页不显示推荐码输入框，带推荐码的请求一律拒收；已经加到别人卡上的天数不会回退，账本记录也照旧保留。</dd>
+                    </div>
+                    <div>
+                      <dt>奖励天数</dt>
+                      <dd>一单达标订单给<b>推荐人</b>加几天。加在推荐人那张卡的「到期时间」上，从它当前的到期时间往后顺延；如果那张卡此刻是「已撤销」或「已过期」，这一单不加天（见下面的判定顺序）。买家自己不会因此多天。</dd>
+                    </div>
+                    <div>
+                      <dt>达标套餐</dt>
+                      <dd>只有买这些天数的单才认推荐码，逗号分隔，默认 <b>30</b>（月卡）。天卡（1 天）、周卡（7 天）不在名单里，付款页就算填了码也不会生效——服务端在建单时直接拒，<b>不会生成支付页、不会扣钱</b>。</dd>
+                    </div>
+                    <div>
+                      <dt>每人每天</dt>
+                      <dd>「每人」指<b>推荐人的那张卡密</b>，不是买家。「每天」按<b>北京时间自然日</b>切（00:00 重置）。填 1 就是「一张推荐卡一天只能带一个人」，第 2 个买家当天再填就会在付款页被拒。它防的是同一张卡一天拉一大群小号。</dd>
+                    </div>
+                    <div>
+                      <dt>滚动上限</dt>
+                      <dd>最近 <b>30 天</b>（窗口天数固定 30，改这里只改次数）内，同一个推荐人最多结算几单。它和「每人每天」<b>叠加生效</b>：一天的上限挡住瞬时刷，30 天的上限挡住「每天来一个、连着来一个月」。填 5 = 30 天内最多 5 单。</dd>
+                    </div>
+                    <div>
+                      <dt>终身上限</dt>
+                      <dd>这张推荐卡<b>从开始到现在累计</b>最多几单，不随时间清空。防的是长期养一张卡慢慢刷。填 30 = 这张卡一辈子最多带 30 单。</dd>
+                    </div>
+                    <div>
+                      <dt>同 IP 每天</dt>
+                      <dd>按<b>买家下单时的 IP</b> 算，与推荐人无关：同一个 IP 在同一个北京自然日内，最多有几单能吃到推荐奖励，超出的单在付款页就被拒。它挡的是「同一个人换邮箱、换卡密，但网络出口还是那一个」的小号流水线（重装系统、换联系方式都改变不了 IP）。</dd>
+                    </div>
+                    <div>
+                      <dt>三个上限里的 0</dt>
+                      <dd>填 <b>0 表示这一档一次都不发</b>——不是「不限」。要放开就把数字填大到用不上为止（例如 9999）。</dd>
+                    </div>
+                  </dl>
+
+                  <h3 id="referral-order-title">一单要依次过哪几道关</h3>
+                  <ol class="price-guide__steps">
+                    <li>功能开关是否开启；</li>
+                    <li>推荐码格式对不对、库里有没有这枚码；</li>
+                    <li>买的是不是「达标套餐」里的天数；</li>
+                    <li>是不是自己推荐自己（买家联系方式与推荐卡的联系方式相同即判自推）；</li>
+                    <li>推荐人那张卡现在能不能延长（已撤销 / 已过期 / 从没激活过都不行）；</li>
+                    <li>推荐人今天已经收了几单（每人每天）；</li>
+                    <li>推荐人最近 30 天已经收了几单（滚动上限）；</li>
+                    <li>推荐人累计已经收了几单（终身上限）；</li>
+                    <li>买家这个 IP 今天已经成就了几单（同 IP 每天）。</li>
+                  </ol>
+                  <p class="price-guide__note">前 9 道关任一条不过，付款页当场弹窗提示原因并<b>不生成支付页</b>。唯一在付款之后才判的是「推荐人那张卡此刻还能不能延长」：这中间的两分钟里它可能正好过期，那时<b>订单照常发卡给买家</b>，只是这条奖励记成「未发放」并写进下面的发奖记录——不会让买家付了钱拿不到卡。</p>
+                </div>
+
                 <div class="price-foot">
                   <div class="price-notes" id="referral-notes" role="status" aria-live="polite">
-                    <span>奖励只加到推荐码对应的那张卡上，付款到账即生效。校验不通过的码在付款页就拒单，不会生成支付页。三个上限里的 <b>0 表示这一档一次都不发</b>（不是不限）。</span>
+                    <span>老卡密（功能上线前发出去的）默认没有推荐码，点一次「给老卡补充推荐码」即可；之后新发的卡和每次激活/续租时都会自动带上。</span>
+                    <span id="referral-backfill-status" hidden></span>
                     <span id="referral-status" hidden></span>
                   </div>
-                  <button id="referral-save" class="button button-primary" type="button" disabled>保存设置</button>
+                  <div class="price-actions">
+                    <button id="referral-backfill" class="button button-quiet" type="button">给老卡补充推荐码</button>
+                    <button id="referral-save" class="button button-primary" type="button" disabled>保存设置</button>
+                  </div>
                 </div>
               </div>
             </section>
